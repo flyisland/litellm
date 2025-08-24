@@ -478,13 +478,13 @@ def _get_messages_for_spend_logs_payload(
 def _sanitize_request_body_for_spend_logs_payload(
     request_body: dict,
     visited: Optional[set] = None,
+    max_string_length: int = 1000,
 ) -> dict:
     """
     Recursively sanitize request body to prevent logging large base64 strings or other large values.
     Truncates strings longer than 1000 characters and handles nested dictionaries.
     """
     from litellm.constants import LITELLM_TRUNCATED_PAYLOAD_FIELD
-    MAX_STRING_LENGTH = 1000
 
     if visited is None:
         visited = set()
@@ -497,12 +497,14 @@ def _sanitize_request_body_for_spend_logs_payload(
 
     def _sanitize_value(value: Any) -> Any:
         if isinstance(value, dict):
-            return _sanitize_request_body_for_spend_logs_payload(value, visited)
+            return _sanitize_request_body_for_spend_logs_payload(value, visited, max_string_length)
         elif isinstance(value, list):
             return [_sanitize_value(item) for item in value]
         elif isinstance(value, str):
-            if len(value) > MAX_STRING_LENGTH:
-                return f"{value[:MAX_STRING_LENGTH]}... ({LITELLM_TRUNCATED_PAYLOAD_FIELD} {len(value) - MAX_STRING_LENGTH} chars)"
+            if max_string_length == 0: # zero means no truncation
+                return value
+            if len(value) > max_string_length:
+                return f"{value[:max_string_length]}... ({LITELLM_TRUNCATED_PAYLOAD_FIELD} {len(value) - max_string_length} chars)"
             return value
         return value
 
@@ -517,12 +519,14 @@ def _get_proxy_server_request_for_spend_logs_payload(
     Only store if _should_store_prompts_and_responses_in_spend_logs() is True
     """
     if _should_store_prompts_and_responses_in_spend_logs():
+        from litellm.proxy.proxy_server import general_settings  
         _proxy_server_request = cast(
             Optional[dict], litellm_params.get("proxy_server_request", {})
         )
         if _proxy_server_request is not None:
             _request_body = _proxy_server_request.get("body", {}) or {}
-            _request_body = _sanitize_request_body_for_spend_logs_payload(_request_body)
+            max_string_length = general_settings.get("sanitize_spend_logs_max_string_length", 1000)
+            _request_body = _sanitize_request_body_for_spend_logs_payload(_request_body, max_string_length=max_string_length)
             _request_body_json_str = json.dumps(_request_body, default=str)
             return _request_body_json_str
     return "{}"
